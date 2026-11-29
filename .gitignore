@@ -16,3 +16,7 @@ venv/
 
 # Mac
 .DS_Store
+
+# Local helper logs
+tools/*_log.txt
+tools/*.bat

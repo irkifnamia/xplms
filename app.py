@@ -33,7 +33,8 @@ except ImportError:  # Features remain unavailable until requirements are instal
     Document = OpenAI = Presentation = PdfReader = None
 
 try:
-    from supabase import Client, create_client
+    # Neon Postgres + Neon Object Storage behind a supabase-py compatible API.
+    from neon_db import Client, create_client
 except ImportError:  # pragma: no cover
     Client = Any
     create_client = None
@@ -871,12 +872,16 @@ def db() -> Client | None:
     if "_supabase_client" in st.session_state:
         return st.session_state["_supabase_client"]
     try:
-        service_key = st.secrets.get("SUPABASE_SECRET_KEY") or st.secrets.get(
-            "SUPABASE_SERVICE_ROLE_KEY"
-        )
-        if not service_key:
+        database_url = st.secrets.get("DATABASE_URL")
+        if not database_url:
             return None
-        client = create_client(st.secrets["SUPABASE_URL"], service_key)
+        client = create_client(
+            database_url,
+            s3_endpoint=st.secrets.get("NEON_S3_ENDPOINT"),
+            s3_region=st.secrets.get("NEON_S3_REGION"),
+            s3_access_key_id=st.secrets.get("NEON_S3_ACCESS_KEY_ID"),
+            s3_secret_access_key=st.secrets.get("NEON_S3_SECRET_ACCESS_KEY"),
+        )
         st.session_state["_supabase_client"] = client
         return client
     except Exception:
@@ -1843,7 +1848,7 @@ def login() -> None:
         )
         client = db()
         if not client:
-            st.error("XPLMS server access is not configured. Add SUPABASE_SECRET_KEY to Streamlit secrets.")
+            st.error("XPLMS server access is not configured. Add DATABASE_URL to Streamlit secrets.")
             return
         try:
             existing_users = client.table("app_users").select("id", count="exact").limit(1).execute()
@@ -6845,6 +6850,11 @@ def render_battle_realtime_listener(
     deadline: str | None = None,
 ) -> bool:
     """Mount the private-key-free browser listener; return False on fallback."""
+    # The browser listener used Supabase Realtime. After the move to Neon it is
+    # disabled until Neon Realtime is enabled for the project; the battle panel
+    # then uses its built-in fallback refresh (BATTLE_FALLBACK_REFRESH).
+    if not st.secrets.get("BATTLE_REALTIME_ENABLED", False):
+        return False
     try:
         channel_key = st.session_state.get("battle_realtime_channel_key")
         if not channel_key:
@@ -6872,7 +6882,10 @@ def render_battle_realtime_listener(
         return False
 
 
-@st.fragment(run_every="60s")
+BATTLE_FALLBACK_REFRESH = "10s"
+
+
+@st.fragment(run_every=BATTLE_FALLBACK_REFRESH)
 def battle_live_panel(user: dict[str, Any], mode_status: dict[str, Any]) -> None:
     """Live Supabase-backed presence, challenge and battle interface."""
     if is_demo():
